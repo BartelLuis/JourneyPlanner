@@ -4,6 +4,7 @@ import { mapTrips } from '../api/motis'
 import type { TripSegment } from '../api/types'
 import { decodePolyline } from '../lib/geo'
 import { modeInfo } from '../components/LineBadge'
+import { TILE_PROVIDERS, getTileProviderId, setTileProviderId, tileProviderById } from '../lib/tiles'
 
 const RAIL_MODES = new Set([
   'HIGHSPEED_RAIL',
@@ -20,41 +21,6 @@ function escapeHtml(value: string): string {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c,
   )
 }
-
-/* Kartenkachel-Anbieter – ausschließlich kostenlose Dienste OHNE API-Key.
- * CARTO wurde entfernt: deren „free basemaps" verlangen inzwischen einen
- * API-Key und liefern sonst Fehlerkacheln („API KEY REQUIRED"). */
-interface TileProvider {
-  id: string
-  label: string
-  url: string
-  attribution: string
-  maxNativeZoom: number
-}
-
-const TILE_PROVIDERS: TileProvider[] = [
-  {
-    id: 'opnv',
-    label: 'ÖPNV-Karte',
-    url: 'https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png',
-    attribution:
-      'Fahrten: <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · ' +
-      'Karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">&copy; OpenStreetMap-Mitwirkende</a> · ' +
-      'Kacheln: <a href="https://memomaps.de/" target="_blank" rel="noreferrer">ÖPNVKarte (AGPL)</a> – zeigt Bahn-/ÖPNV-Linien',
-    maxNativeZoom: 18,
-  },
-  {
-    id: 'osm',
-    label: 'OSM (hell)',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution:
-      'Fahrten: <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · ' +
-      'Karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">&copy; OpenStreetMap-Mitwirkende</a>',
-    maxNativeZoom: 19,
-  },
-]
-
-const DEFAULT_TILE_PROVIDER = 'opnv'
 
 interface SegRT {
   pts: [number, number][]
@@ -123,13 +89,7 @@ export default function MapView() {
   const [hint, setHint] = useState<string>('')
   const [apiError, setApiError] = useState<string | null>(null)
   const [tileErrors, setTileErrors] = useState(0)
-  const [providerId, setProviderId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('jp.tiles') === 'osm' ? 'osm' : DEFAULT_TILE_PROVIDER
-    } catch {
-      return DEFAULT_TILE_PROVIDER
-    }
-  })
+  const [providerId, setProviderId] = useState<string>(() => getTileProviderId())
 
   useEffect(() => {
     railOnlyRef.current = railOnly
@@ -303,7 +263,7 @@ export default function MapView() {
     const map = mapRef.current
     if (!L || !map) return
     tileLayerRef.current?.remove()
-    const provider = TILE_PROVIDERS.find((p) => p.id === providerId) ?? TILE_PROVIDERS[0]
+    const provider = tileProviderById(providerId)
     tileLayerRef.current = L.tileLayer(provider.url, {
       maxZoom: 19,
       maxNativeZoom: provider.maxNativeZoom,
@@ -341,11 +301,7 @@ export default function MapView() {
                 title={`Kartenstil: ${p.label} (kostenlos, ohne API-Key)`}
                 onClick={() => {
                   setProviderId(p.id)
-                  try {
-                    localStorage.setItem('jp.tiles', p.id)
-                  } catch {
-                    /* ignore */
-                  }
+                  setTileProviderId(p.id)
                 }}
                 className={`rounded-lg px-3 py-1 text-xs font-semibold ${
                   providerId === p.id ? 'bg-brand text-white' : 'text-mist hover:text-white'

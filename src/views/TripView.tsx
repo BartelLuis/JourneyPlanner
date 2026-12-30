@@ -8,6 +8,7 @@ import { decodePolyline, haversineKm, pathKm } from '../lib/geo'
 import { go } from '../lib/nav'
 import { createRide, listRides } from '../lib/rides'
 import type { Ride } from '../lib/storage'
+import RouteMap from '../components/RouteMap'
 
 interface StopRow {
   place: Place
@@ -32,48 +33,6 @@ function extractRows(data: Itinerary): StopRow[] {
     }
   })
   return out
-}
-
-function MiniMap({ points, fromIdx, toIdx }: { points: [number, number][]; fromIdx: number; toIdx: number }) {
-  const path = useMemo(() => {
-    if (points.length < 2) return null
-    const lats = points.map((p) => p[0])
-    const lons = points.map((p) => p[1])
-    const minLat = Math.min(...lats)
-    const maxLat = Math.max(...lats)
-    const minLon = Math.min(...lons)
-    const maxLon = Math.max(...lons)
-    const w = 600
-    const h = 300
-    const pad = 24
-    const dLat = Math.max(maxLat - minLat, 0.01)
-    const dLon = Math.max(maxLon - minLon, 0.01)
-    const project = (p: [number, number]): [number, number] => [
-      pad + ((p[1] - minLon) / dLon) * (w - 2 * pad),
-      h - pad - ((p[0] - minLat) / dLat) * (h - 2 * pad),
-    ]
-    const coords = points.map((p) => project(p).join(',')).join(' ')
-    const fromPt = points[Math.min(fromIdx, points.length - 1)]
-    const toPt = points[Math.min(toIdx, points.length - 1)]
-    return {
-      coords,
-      from: project(fromPt),
-      to: project(toPt),
-      w,
-      h,
-    }
-  }, [points, fromIdx, toIdx])
-
-  if (!path) return null
-  return (
-    <div className="overflow-hidden rounded-2xl border border-edge bg-night">
-      <svg viewBox={`0 0 ${path.w} ${path.h}`} className="block h-auto w-full">
-        <polyline points={path.coords} fill="none" stroke="#ec0016" strokeWidth="2.5" strokeLinecap="round" opacity="0.9" />
-        <circle cx={path.from[0]} cy={path.from[1]} r="5" fill="#fff" />
-        <circle cx={path.to[0]} cy={path.to[1]} r="6" fill="#22c55e" />
-      </svg>
-    </div>
-  )
 }
 
 export default function TripView({
@@ -432,7 +391,9 @@ export default function TripView({
                   </p>
                 )}
               </div>
-              {geometry.length > 1 && <MiniMap points={geometry} fromIdx={fromIdx} toIdx={toIdx} />}
+              {geometry.length > 1 && (
+                <RouteMap points={geometry} fromIdx={fromIdx} toIdx={toIdx} />
+              )}
             </div>
           </div>
         </>
