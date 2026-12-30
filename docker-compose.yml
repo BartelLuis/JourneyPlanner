@@ -1,0 +1,53 @@
+# JourneyPlanner – Container-Betrieb
+# Anleitung: docs/BETRIEB.md
+services:
+  journeyplanner:
+    build: .
+    image: journeyplanner:latest
+    container_name: journeyplanner
+    restart: unless-stopped
+    # Nur lokal binden – für HTTPS einen Reverse-Proxy (Caddy/nginx) vorschalten
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      # Sitzungsdauer in Stunden (Standard 168 = 7 Tage)
+      - SESSION_TTL_HOURS=168
+      # 1 setzen, wenn ein vertrauenswürdiger Reverse-Proxy (mit TLS) vorgeschaltet ist
+      - TRUST_PROXY=0
+      # true erzwingt Secure-Cookie auch ohne erkennbares HTTPS (hinter Proxy mit TRUST_PROXY=1 unnötig)
+      - COOKIE_SECURE=auto
+      - TZ=Europe/Berlin
+    volumes:
+      # Named Volume: Rechte stimmen automatisch (Container läuft als UID 1000 „node")
+      - journeyplanner-data:/data
+    # Optional zusätzliche Härtung:
+    # read_only: true          # Root-Dateisystem schreibschützen (App schreibt nur nach /data)
+    # tmpfs:
+    #   - /tmp
+    # mem_limit: 256m
+    # cpus: 0.5
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ---- Beispiel: HTTPS via Caddy (Kommentarzeichen entfernen) ----
+  # caddy:
+  #   image: caddy:2-alpine
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   depends_on:
+  #     - journeyplanner
+
+volumes:
+  journeyplanner-data:
+  # caddy-data:
+  # caddy-config:
