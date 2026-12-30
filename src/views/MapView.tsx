@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Map as LeafletMap, LayerGroup } from 'leaflet'
+import type { LayerGroup, Map as LeafletMap, TileLayer } from 'leaflet'
 import { mapTrips } from '../api/motis'
 import type { TripSegment } from '../api/types'
 import { decodePolyline } from '../lib/geo'
@@ -20,6 +20,41 @@ function escapeHtml(value: string): string {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c,
   )
 }
+
+/* Kartenkachel-Anbieter – ausschließlich kostenlose Dienste OHNE API-Key.
+ * CARTO wurde entfernt: deren „free basemaps" verlangen inzwischen einen
+ * API-Key und liefern sonst Fehlerkacheln („API KEY REQUIRED"). */
+interface TileProvider {
+  id: string
+  label: string
+  url: string
+  attribution: string
+  maxNativeZoom: number
+}
+
+const TILE_PROVIDERS: TileProvider[] = [
+  {
+    id: 'opnv',
+    label: 'ÖPNV-Karte',
+    url: 'https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png',
+    attribution:
+      'Fahrten: <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · ' +
+      'Karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">&copy; OpenStreetMap-Mitwirkende</a> · ' +
+      'Kacheln: <a href="https://memomaps.de/" target="_blank" rel="noreferrer">ÖPNVKarte (AGPL)</a> – zeigt Bahn-/ÖPNV-Linien',
+    maxNativeZoom: 18,
+  },
+  {
+    id: 'osm',
+    label: 'OSM (hell)',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution:
+      'Fahrten: <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · ' +
+      'Karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">&copy; OpenStreetMap-Mitwirkende</a>',
+    maxNativeZoom: 19,
+  },
+]
+
+const DEFAULT_TILE_PROVIDER = 'opnv'
 
 interface SegRT {
   pts: [number, number][]
@@ -77,6 +112,7 @@ export default function MapView() {
   const hostRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<LeafletMap | null>(null)
   const tripsLayerRef = useRef<LayerGroup | null>(null)
+  const tileLayerRef = useRef<TileLayer | null>(null)
   const railOnlyRef = useRef(true)
   const abortRef = useRef<AbortController | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -85,6 +121,15 @@ export default function MapView() {
   const [count, setCount] = useState<number | null>(null)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [hint, setHint] = useState<string>('')
+  const [apiError, setApiError] = useState<string | null>(null)
+  const [tileErrors, setTileErrors] = useState(0)
+  const [providerId, setProviderId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('jp.tiles') === 'osm' ? 'osm' : DEFAULT_TILE_PROVIDER
+    } catch {
+      return DEFAULT_TILE_PROVIDER
+    }
+  })
 
   useEffect(() => {
     railOnlyRef.current = railOnly
@@ -120,8 +165,16 @@ export default function MapView() {
       if (ctrl.signal.aborted) return
       drawTrips(segments)
       setUpdatedAt(new Date().toLocaleTimeString('de-DE'))
-    } catch {
-      /* abgebrochen oder temporärer Fehler – nächstes Intervall versucht erneut */
+      setApiError(null)
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setApiError(
+          e instanceof Error
+            ? `${e.message} (Transitous ist kostenlos und braucht keinen API-Key – prüfe ggf. Einstellungen)`
+            : 'Fahrplandaten konnten nicht geladen werden.',
+        )
+      }
+      /* Abbruch (neuer Kartenausschnitt) bleibt lautlos */
     }
   }, [])
 
@@ -221,12 +274,9 @@ export default function MapView() {
         maxZoom: 17,
       })
       mapRef.current = map
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        maxZoom: 19,
-        attribution:
-          ' Fahrten: <a href="https://transitous.org/sources/" target="_blank">Transitous</a> · Karte © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> &copy; <a href="https://carto.com/" target="_blank">CARTO</a>',
-      }).addTo(map)
       tripsLayerRef.current = L.layerGroup().addTo(map)
+      // Kachel-Fehler sichtbar machen (z. B. Anbieter vorübergehend down)
+      map.on('tileerror', () => setTileErrors((n) => n + 1))
       setLoaded(true)
 
       let timer: ReturnType<typeof setTimeout> | null = null
@@ -245,6 +295,22 @@ export default function MapView() {
       mapRef.current = null
     }
   }, [fetchData])
+
+  // Kachel-Layer je nach gewähltem Anbieter (neu) aufbauen
+  useEffect(() => {
+    if (!loaded) return
+    const L = (window as unknown as { __leaflet?: typeof import('leaflet') }).__leaflet
+    const map = mapRef.current
+    if (!L || !map) return
+    tileLayerRef.current?.remove()
+    const provider = TILE_PROVIDERS.find((p) => p.id === providerId) ?? TILE_PROVIDERS[0]
+    tileLayerRef.current = L.tileLayer(provider.url, {
+      maxZoom: 19,
+      maxNativeZoom: provider.maxNativeZoom,
+      attribution: provider.attribution,
+    }).addTo(map)
+    setTileErrors(0)
+  }, [providerId, loaded])
 
   useEffect(() => {
     if (loaded) void fetchData()
@@ -267,6 +333,28 @@ export default function MapView() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <div className="flex rounded-xl border border-edge bg-panel p-1" role="group" aria-label="Kartenstil">
+            {TILE_PROVIDERS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                title={`Kartenstil: ${p.label} (kostenlos, ohne API-Key)`}
+                onClick={() => {
+                  setProviderId(p.id)
+                  try {
+                    localStorage.setItem('jp.tiles', p.id)
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+                className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                  providerId === p.id ? 'bg-brand text-white' : 'text-mist hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={() => setRailOnly((v) => !v)}
@@ -295,6 +383,15 @@ export default function MapView() {
         </div>
       </div>
       {hint && <p className="rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-amber-200">{hint}</p>}
+      {apiError && (
+        <p className="rounded-xl border border-late/40 bg-late/10 px-3 py-2 text-xs text-red-200">{apiError}</p>
+      )}
+      {tileErrors >= 6 && !apiError && (
+        <p className="rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-amber-200">
+          {tileErrors} Kartenkacheln konnten nicht geladen werden. Falls die Karte leer bleibt, wechsle oben den
+          Kartenstil – alle eingebauten Stile sind kostenlos und benötigen keinen API-Key.
+        </p>
+      )}
       <div className="h-[70vh] overflow-hidden rounded-3xl border border-edge" ref={hostRef} />
       <p className="text-[11px] text-mist">
         Farblegende: <span style={{ color: modeInfo('HIGHSPEED_RAIL').bg }}>■</span> ICE ·{' '}

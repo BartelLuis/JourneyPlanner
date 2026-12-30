@@ -153,7 +153,7 @@ aktualisierbar (Cache im localStorage).
   und in Browser-Apps eine **Kontaktangabe** – trage deshalb unter „Einstellungen → Kontakt" z. B.
   deine Repo-URL ein.
 - **Attribute** (im Footer sichtbar): Transitous/[Datenquellen](https://transitous.org/sources/),
-  OpenStreetMap-Mitwirkende, CARTO (Kartenkacheln).
+  OpenStreetMap-Mitwirkende, Kartenkacheln: ÖPNVKarte/OSM (kostenlos, ohne API-Key).
 
 ## Lizenz
 

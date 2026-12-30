@@ -264,7 +264,7 @@ function secureHeaders(res, { hsts }) {
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: https://*.basemaps.cartocdn.com",
+      "img-src 'self' data: https://tileserver.memomaps.de https://tile.openstreetmap.org",
       "connect-src 'self' https:",
       "font-src 'self'",
       "object-src 'none'",
