@@ -51,20 +51,29 @@ npm run typecheck
 
 ## Docker (empfohlen für den WWW-Betrieb)
 
+**Nur mit dem fertigen Image betreiben (kein Clone/Build):**
+
+```bash
+mkdir journeyplanner && cd journeyplanner
+curl -O https://raw.githubusercontent.com/BartelLuis/JourneyPlanner/main/compose.image.yml
+docker compose -f compose.image.yml up -d
+docker compose -f compose.image.yml exec journeyplanner npm run user -- add <name>
+```
+
+**Selbst bauen & starten:**
+
 ```bash
 docker compose up -d --build                                   # baut & startet
-docker compose ps                                              # sollte „healthy" zeigen
+docker compose ps                                              # sollte „healthy“ zeigen
 docker compose exec journeyplanner npm run user -- add <name>  # ersten Nutzer anlegen
 curl http://127.0.0.1:8787/healthz                             # -> {"ok":true}
 ```
 
-- Vorlage inkl. Healthcheck, Volume (`/data`), Caddy-TLS-Beispiel: [`docker-compose.yml`](docker-compose.yml)
-- **Vollständige Betriebsanleitung** (Ersteinrichtung, HTTPS via Caddy/nginx, Backup/Restore,
-  Updates aus GHCR, Container-Härtung, Troubleshooting): [`docs/BETRIEB.md`](docs/BETRIEB.md)
-- Fertige Images werden bei jedem Push automatisch gebaut und veröffentlicht:
-  `ghcr.io/bartelluis/journeyplanner` (`latest` + Versionstags, `linux/amd64` & `linux/arm64`)
-- Image-Eigenschaften: 2-Stage-Build auf `node:22-alpine`, Lauf als Non-Root (UID 1000),
-  `/healthz`-Healthcheck, Persistenz nur in `/data`
+- Vorlagen: [`docker-compose.yml`](docker-compose.yml) (Build) bzw. [`compose.image.yml`](compose.image.yml) (reine Image-Instanz), jeweils mit Healthcheck, Volume (`/data`) und Caddy-TLS-Beispiel
+- **HTTPS-Komplett-Set** (fertiges Image + Caddy-Reverse-Proxy, ohne Clone/Build): [`deploy/compose.caddy.yml`](deploy/compose.caddy.yml) + [`deploy/Caddyfile`](deploy/Caddyfile), Anleitung [`docs/BETRIEB-CADDY.md`](docs/BETRIEB-CADDY.md)
+- **Vollständige Betriebsanleitung** (Ersteinrichtung, Image-Updates & Rollback mit Versionstags, HTTPS via Caddy/nginx, Backup/Restore, Container-Härtung, Troubleshooting): [`docs/BETRIEB.md`](docs/BETRIEB.md)
+- Fertige Images: `ghcr.io/bartelluis/journeyplanner` (`latest` = `main`, Versionspinner wie `:0.2.0` aus Release-Tags; `linux/amd64` & `linux/arm64`)
+- Image-Eigenschaften: 2-Stage-Build auf `node:22-alpine` (Build nativ via `$BUILDPLATFORM`), Lauf als Non-Root (UID 1000), `/healthz`-Healthcheck, Persistenz nur in `/data`
 
 ## Deployment ohne Docker (HTTPS & systemd)
 

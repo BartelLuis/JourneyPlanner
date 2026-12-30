@@ -1,0 +1,21 @@
+# Caddy-Konfiguration für JourneyPlanner
+# TLS-Zertifikate werden vollautomatisch über Let's Encrypt besorgt und erneuert.
+#
+# 1) Domain unten anpassen: "fahrten.example.com" durch die eigene Domain ersetzen.
+# 2) Voraussetzungen: DNS-A/-AAAA-Eintrag auf diesen Server,
+#    Ports 80/443 von außen erreichbar.
+#
+# Nur zum Testen einer neuen Domain (Staging-CA: keine Rate-Limits,
+# Zertifikate aber nicht vertrauenswürdig – später wieder auskommentieren):
+# {
+#     acme_ca https://acme-staging-v2.api.letsencrypt.org/directory
+# }
+
+fahrten.example.com {
+    # Kompression für API-Antworten;
+    # Assets liefert die App bereits fertig gzip-komprimiert aus dem Cache.
+    encode zstd gzip
+
+    # App im Compose-Netzwerk (Servicename aus compose.caddy.yml)
+    reverse_proxy journeyplanner:8787
+}

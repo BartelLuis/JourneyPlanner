@@ -14,10 +14,13 @@ const targets = [
   ...collect('src'),
   ...collect('server'),
   ...collect('docs'),
+  ...collect('deploy'),
   'index.html',
   'README.md',
   'Dockerfile',
   'docker-compose.yml',
+  'compose.image.yml',
+  'deploy/Caddyfile',
 ].filter(
   // server/validate.mjs enthält die Detektor-Muster als Regex
   (file) => file.replace(/\\/g, '/') !== 'server/validate.mjs',

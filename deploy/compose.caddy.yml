@@ -1,0 +1,62 @@
+# Fertiger Stack: JourneyPlanner (GHCR-Image) + Caddy-Reverse-Proxy (TLS via Let's Encrypt)
+# Anleitung: docs/BETRIEB-CADDY.md
+#
+# Einrichtung (kein Clone/Build nötig):
+#   mkdir journeyplanner && cd journeyplanner
+#   curl -o compose.yml https://raw.githubusercontent.com/BartelLuis/JourneyPlanner/main/deploy/compose.caddy.yml
+#   curl -o Caddyfile   https://raw.githubusercontent.com/BartelLuis/JourneyPlanner/main/deploy/Caddyfile
+#   -> Domain in Caddyfile anpassen, dann:
+#   docker compose up -d
+
+services:
+  journeyplanner:
+    image: ghcr.io/bartelluis/journeyplanner:latest   # Produktion: Version pinnen, z. B. :0.2.0
+    container_name: journeyplanner
+    restart: unless-stopped
+    # Bewusst KEINE ports:-Veröffentlichung:
+    # Die App ist nur über Caddy (TLS) erreichbar, nicht direkt vom Host.
+    environment:
+      # Hinter dem eigenen Caddy-Proxy: echte Client-IP fürs Rate-Limiting
+      # und Secure-Session-Cookie (X-Forwarded-Proto=https)
+      - TRUST_PROXY=1
+      - SESSION_TTL_HOURS=168
+      - TZ=Europe/Berlin
+    volumes:
+      - journeyplanner-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: journeyplanner-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"       # Lets-Encrypt-HTTP-Challenge + HTTP->HTTPS-Weiterleitung
+      - "443:443"     # HTTPS
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data     # Zertifikate & ACME-Konten – bei Updates/Backups erhalten!
+      - caddy-config:/config
+    depends_on:
+      journeyplanner:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  journeyplanner-data:
+  caddy-data:
+  caddy-config:

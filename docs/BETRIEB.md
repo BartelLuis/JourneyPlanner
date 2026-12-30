@@ -1,42 +1,52 @@
 # Betriebsanleitung – JourneyPlanner im Docker-Container
 
-Diese Anleitung beschreibt Aufbau, Start, Erstkonfiguration, HTTPS-Ausbau, Updates,
-Backup und Härtung des Container-Betriebs. Zielgruppe: Admin des eigenen Servers/VPS.
+Anleitung für den Betrieb mit Docker – wahlweise **mit dem fertigen Image aus der GitHub
+Container Registry** (kein Clone, kein Build) oder **selbst gebaut** aus dem Quellcode.
+Enthalten: Erstkonfiguration, HTTPS-Ausbau, Updates, Backup, Härtung, Troubleshooting.
+Zielgruppe: Admin des eigenen Servers/VPS.
 
 ## Überblick
 
 | Baustein | Wert |
 |---|---|
-| Image | 2-Stage-Build: `node:22-alpine` (Build) → `node:22-alpine` (Runtime) |
-| Laufzeit-Prozess | `node server/index.mjs` – **keine npm-Abhängigkeiten im Server** |
+| Runtime-Image | `node:22-alpine`, 2-Stage-Build, **keine npm-Abhängigkeiten im Server** |
+| Laufzeit-Prozess | `node server/index.mjs` |
 | Port (im Container) | `8787` (`/healthz` für Healthchecks) |
 | Daten | Volume `/data` → `users.json`, `rides/<name>.json` (Nutzer + Fahrten) |
 | Benutzer im Container | `node` (UID 1000) – kein Root |
-| Session-Speicher | RAM (Neustart = alle abgemeldet, Daten bleiben) |
+| Session-Speicher | RAM (Neustart meldet alle ab – Daten unberührt) |
+| Architekturen | `linux/amd64` und `linux/arm64` (Raspberry Pi/Homelab) |
 
-Die einzige zustandsbehaftete Abhängigkeit ist `/data`. Der Container ist deshalb sonst
+Die einzige zustandsbehaftete Abhängigkeit ist `/data`. Der Container ist sonst
 zustandslos und beliebig ersetzbar (Rollback = altes Image wieder starten).
 
 ---
 
 ## 1. Schnellstart
 
-### Variante A: docker compose (empfohlen)
+### Variante A – fertiges Image aus GHCR (empfohlen, kein Build nötig)
+
+Auf dem Server wird **nichts vom Repository gebraucht**. Nur einen Ordner anlegen,
+die fertige Compose-Datei herunterladen, starten. Wer gleich HTTPS inklusive haben
+will, nimmt stattdessen das Komplett-Set aus [`BETRIEB-CADDY.md`](BETRIEB-CADDY.md)
+(App + Caddy in einem Stack):
 
 ```bash
-git clone https://github.com/BartelLuis/JourneyPlanner.git
-cd JourneyPlanner
-docker compose up -d --build
-docker compose ps           # sollte nach ~15s „healthy" zeigen
+mkdir journeyplanner && cd journeyplanner
+
+# Compose-Datei für den reinen Image-Betrieb herunterladen:
+curl -O https://raw.githubusercontent.com/BartelLuis/JourneyPlanner/main/compose.image.yml
+
+docker compose -f compose.image.yml up -d
+docker compose -f compose.image.yml ps     # nach ~15 s: „healthy"
 ```
 
-Die App lauscht standardmäßig **nur auf 127.0.0.1:8787** (`ports: "127.0.0.1:8787:8787"`).
-Von außen ist sie damit erst einmal nicht erreichbar – bewusst so (siehe Abschnitt 4).
+Randnotiz: `latest` zeigt immer auf den Stand von `main`. Wer feste Versionen will,
+setzt `image: ghcr.io/bartelluis/journeyplanner:0.2.0` (Details in Abschnitt 5).
 
-### Variante B: docker run
+Ohne Compose, direkt mit `docker run`:
 
 ```bash
-docker build -t journeyplanner:latest .
 docker volume create journeyplanner-data
 
 docker run -d \
@@ -44,10 +54,23 @@ docker run -d \
   --restart unless-stopped \
   -p 127.0.0.1:8787:8787 \
   -v journeyplanner-data:/data \
-  journeyplanner:latest
+  ghcr.io/bartelluis/journeyplanner:latest
 ```
 
-### Prüfen, ob alles läuft
+### Variante B – selbst bauen (aus dem Quellcode)
+
+```bash
+git clone https://github.com/BartelLuis/JourneyPlanner.git
+cd JourneyPlanner
+docker compose up -d --build
+docker compose ps           # sollte nach ~15 s „healthy" zeigen
+```
+
+Geeignet, wenn du den Code ändern oder die App offline/lokal entwickeln willst.
+Container-Name und Volume sind in beiden Varianten identisch – alle folgenden
+Befehle funktionieren gleich.
+
+### Prüfen, ob alles läuft (beide Varianten)
 
 ```bash
 curl -s http://127.0.0.1:8787/healthz     # -> {"ok":true}
@@ -58,18 +81,20 @@ docker logs journeyplanner
 
 ## 2. Erste Schritte: Login einrichten
 
-Ohne Nutzer lehnt der Server jede Anmeldung ab. Nutzer werden **im Container** verwaltet:
+Ohne Nutzer lehnt der Server jede Anmeldung ab. Nutzer werden **im laufenden
+Container** verwaltet – Änderungen sind sofort wirksam (kein Neustart nötig):
 
 ```bash
 # interaktiv (Passwort-Eingabe ist versteckt):
-docker compose exec journeyplanner npm run user -- add luis
+docker exec -it journeyplanner npm run user -- add luis
 
 # skriptgesteuert (CI/Initialisierung – landet ggf. in der Shell-Historie):
-docker compose exec -e JP_PASSWORD='sicheres-passwort' journeyplanner \
+docker exec -e JP_PASSWORD='sicheres-passwort' journeyplanner \
   npm run user -- add luis
 ```
 
-Bei `docker run` heißt der Service `docker exec -it journeyplanner npm run user -- add luis`.
+Bei Variante A mit Compose geht beides auch über den Servicenamen:
+`docker compose -f compose.image.yml exec journeyplanner npm run user -- add luis`.
 
 Weitere Befehle:
 
@@ -80,7 +105,7 @@ npm run user -- remove <name>    # Nutzer entfernen (Fahrten-Datei bleibt)
 ```
 
 Danach: `http://<server>/login` öffnen und anmelden. **Vor dem Internet-Betrieb einmal
-einloggen und unter „Einstellungen" die Kontakt-/Impressumsangabe setzen** – die
+einloggen und unter „Einstellungen“ die Kontakt-/Impressumsangabe setzen** – die
 Transitous-Richtlinie verlangt Kontaktinfo bei Browser-Apps.
 
 ---
@@ -90,7 +115,7 @@ Transitous-Richtlinie verlangt Kontaktinfo bei Browser-Apps.
 | Variable | Default | Bedeutung |
 |---|---|---|
 | `PORT` | `8787` | Listen-Port **im Container** |
-| `HOST` | `0.0.0.0` | Bind-Adresse im Container (Port-Veröffentlichung regelt docker) |
+| `HOST` | `0.0.0.0` | Bind-Adresse im Container (Erreichbarkeit regelt docker) |
 | `DATA_DIR` | `/data` | Nutzer- & Fahrten-Dateien |
 | `DIST_DIR` | `dist` | Build-Assets (im Image vorhanden) |
 | `SESSION_TTL_HOURS` | `168` | Sitzungsdauer in Stunden (7 Tage) |
@@ -98,36 +123,42 @@ Transitous-Richtlinie verlangt Kontaktinfo bei Browser-Apps.
 | `COOKIE_SECURE` | `auto` | `auto`/`true`/`false` – Secure-Flag des Session-Cookies |
 | `TZ` | `Europe/Berlin` | Zeitzone des Containers (Logs) |
 
-Werte in `docker-compose.yml` unter `environment:` setzen und `docker compose up -d` neu anwenden.
+Werte in der Compose-Datei unter `environment:` setzen und neu anwenden:
+
+```bash
+docker compose -f compose.image.yml up -d   # Variante A (wendet geänderte Werte an)
+docker compose up -d                        # Variante B
+```
 
 ---
 
 ## 4. HTTPS & Internet-Betrieb (Pflicht für WWW!)
 
 Der Session-Cookie braucht `Secure` → die Seite muss über HTTPS ausgeliefert werden.
-Standard-Workflow: Container lokal, TLS-Terminierung im Reverse-Proxy.
+Standard-Workflow: Container bleibt auf `127.0.0.1` gebunden, TLS-Terminierung im
+Reverse-Proxy. Für beide Start-Varianten identisch.
 
 ### 4a. Caddy (am einfachsten – Zertifikate automatisch via Let's Encrypt)
 
-`Caddyfile` neben der `docker-compose.yml`:
+**Fertiges Komplett-Set (App-Image + Caddy inkl. TLS)** liegt unter `deploy/`:
+`deploy/compose.caddy.yml` + `deploy/Caddyfile` – Schritt-für-Schritt-Anleitung:
+[`BETRIEB-CADDY.md`](BETRIEB-CADDY.md).
+
+Für ein eigenes Compose-Setup (z. B. selbst gebaute Variante) den in der
+`docker-compose.yml` vorbereiteten Caddy-Service aktivieren (Kommentarzeichen entfernen),
+`TRUST_PROXY=1` setzen und eine `Caddyfile` neben der Compose-Datei anlegen:
 
 ```caddy
 fahrten.example.com {
+    encode zstd gzip
     reverse_proxy journeyplanner:8787
 }
-```
-
-In der `docker-compose.yml` den Caddy-Service aktivieren (Kommentarzeichen entfernen),
-`TRUST_PROXY=1` setzen, `ports:` des Caddy-Service auf `80/443` zeigen lassen:
-
-```bash
-docker compose up -d
 ```
 
 Caddy braucht für Let's Encrypt einen Server, der aus dem Internet auf Port 80/443
 erreichbar ist, und einen DNS-Eintrag `fahrten.example.com → Server-IP`.
 
-### 4b. nginx (bestehende Installation)
+### 4b. nginx (bestehende Installation auf dem Host)
 
 ```nginx
 server {
@@ -145,10 +176,10 @@ server {
 }
 ```
 
-Dann in der Compose-Datei `TRUST_PROXY=1` setzen (damit Rate-Limit die echte Client-IP
-sieht und das Cookie `Secure` bekommt).
+Dann `TRUST_PROXY=1` setzen (damit Rate-Limit die echte Client-IP sieht und das
+Cookie `Secure` bekommt).
 
-### 4c. Ohne Reverse-Proxy direkt exponieren (nur für Test, nicht für Produktion)
+### 4c. Ohne Reverse-Proxy direkt exponieren (nur Test, nicht Produktion)
 
 ```bash
 docker run ... -p 8787:8787 -e TRUST_PROXY=0 ...
@@ -158,36 +189,99 @@ Ohne TLS bleibt das `Secure`-Flag aus → nur für lokale Tests geeignet.
 
 ---
 
-## 5. Fertiges Image aus GitHub Container Registry
+## 5. Betrieb mit dem fertigen Image (GHCR) – vertieft
 
-Jeder Push auf `main` (und jedes `v*`-Tag) baut automatisch:
+Jeder Push auf `main` und jedes `v*`-Tag baut automatisch Images und veröffentlicht
+sie unter `ghcr.io/bartelluis/journeyplanner` – anonym pullbar, `linux/amd64` +
+`linux/arm64`.
+
+| Tag | Bedeutung | Empfehlung |
+|---|---|---|
+| `latest` | Stand des `main`-Branches | Tests, Playground |
+| `0.2.0` / `0.2` | Release mit versionsgetaggtem Quellstand (`git tag v0.2.0`) | **Produktion (pinnen!)** |
+| `{branch}` | beliebiger Branch-Build | Experimente |
+
+### 5a. Installation komplett ohne Repository
+
+Einzig notwendige Datei ist `compose.image.yml` (siehe Schnellstart Variante A).
+Alternativ genügt auch dieses Minimal-Setup:
 
 ```bash
-docker pull ghcr.io/bartelluis/journeyplanner:latest   # Branch main
-docker pull ghcr.io/bartelluis/journeyplanner:0.2.0   # Tag v0.2.0
-```
-
-Statt `build: .` in der Compose-Datei:
-
-```yaml
+mkdir journeyplanner && cd journeyplanner
+cat > compose.yaml <<'EOF'
 services:
   journeyplanner:
-    image: ghcr.io/bartelluis/journeyplanner:latest
-    # ... Rest identisch
+    image: ghcr.io/bartelluis/journeyplanner:latest   # für Produktion: Versionspinner wie 0.2.0
+    container_name: journeyplanner
+    restart: unless-stopped
+    ports: ["127.0.0.1:8787:8787"]
+    environment:
+      - TRUST_PROXY=0
+    volumes:
+      - journeyplanner-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+volumes:
+  journeyplanner-data:
+EOF
+docker compose up -d
 ```
 
-Architekturen: `linux/amd64` und `linux/arm64` – anonym pullbar verifiziert.
+### 5b. Aktuelle installierte Version prüfen
 
-> **Sollte `docker pull` je mit „denied" abgelehnt werden:** Packages erben bei
-> öffentlichen Repositories die Sichtbarkeit; andernfalls unter
-> *Packages → journeyplanner → Package settings → Change visibility → Public*
-> umstellen (oder `docker login ghcr.io` verwenden).
+```bash
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' journeyplanner
+# -> z. B. 0.2.0  (latest-Branch-Builds melden hier den Branch/Commit-Stand)
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' journeyplanner
+# -> Commit-SHA des Builds
+```
+
+Neue Releases/Tags findest du unter
+`https://github.com/BartelLuis/JourneyPlanner/tags` bzw. auf der GHCR-Paketseite.
+
+### 5c. Update auf einen neuen Stand (Container-Betrieb)
+
+```bash
+docker compose -f compose.image.yml pull      # neues Image laden (oder gezielter Tag)
+docker compose -f compose.image.yml up -d     # Container austauschen (Daten bleiben)
+docker image prune -f                          # alte Layer aufräumen (optional)
+```
+
+Bei `docker run`-Betrieb: `docker pull …`, dann Container stoppen/entfernen und mit
+demselben `-v` (Volume!) neu starten.
+
+Wichtig: Die Nutzer- und Fahrtdaten liegen im Volume `journeyplanner-data` – ein
+Update berührt sie nicht.
+
+### 5d. Rollback
+
+```bash
+docker compose -f compose.image.yml down
+# in compose.image.yml die Image-Zeile auf die Vorversion drehen, z. B.:
+#   image: ghcr.io/bartelluis/journeyplanner:0.1.0
+docker compose -f compose.image.yml up -d
+```
+
+Das alte Image bleibt lokal vorhanden; `docker image ls` zeigt, was verfügbar ist.
+Sicherer: **vor** jedem Update den bisherigen Stand notieren:
+
+```bash
+docker inspect --format '{{.Config.Image}}' journeyplanner   # z. B. ghcr.io/...:0.2.0
+```
+
+### 5e. Sollte `docker pull` je mit „denied“ abgelehnt werden
+
+Packages erben bei öffentlichen Repositories normalerweise die Sichtbarkeit. Falls
+dein Pull trotzdem abgelehnt wird: *github.com → Profil → Packages → journeyplanner →
+Package settings → Change visibility → Public* (oder `docker login ghcr.io`).
 
 ---
 
-## 6. Update / neue Version ausrollen
-
-**Selbst gebaut (aus dem Repo):**
+## 6. Update beim selbst gebauten Container (Variante B)
 
 ```bash
 cd JourneyPlanner
@@ -195,14 +289,7 @@ git pull
 docker compose up -d --build
 ```
 
-**Aus GHCR:**
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-Die Fahrten/Nutzer bleiben im Volume erhalten – ein Rollback ist simpel:
+Rollback:
 
 ```bash
 docker tag journeyplanner:latest journeyplanner:backup-vorher
@@ -267,17 +354,18 @@ pollen (liefert `200 {"ok":true}`, ohne Session).
   (Die App schreibt nur nach `/data`.)
 - **Ressourcenlimits**: `mem_limit: 256m`, `cpus: 0.5` – der Server ist schlank,
   mehr braucht er nicht.
-- **Port-Publishing**: `-p 127.0.0.1:8787:8787` beibehalten oder Funktionen der
-  Host-Firewall nutzen (Docker umgeht ansonsten ufw/iptables-Regeln für published Ports
-  teilweise – deshalb besser nur auf Loopback binden und über Proxy gehen).
-- **Kein automatisches `docker exec` mit Root**: Container führt standardmäßig
-  nur `node` aus; Wartungs-Kommandos aus Abschnitt 2 sind bewusst simpel gehalten.
+- **Port-Publishing**: `-p 127.0.0.1:8787:8787` beibehalten oder Host-Firewall nutzen
+  (Docker umgeht ansonsten ufw/iptables-Regeln für veröffentlichte Ports teilweise –
+  deshalb besser nur auf Loopback binden und über den Proxy gehen).
+- **Version pinnen**: Für Produktion `image: …:0.2.0` statt `latest`, Updates bewusst
+  einspielen (Abschnitt 5c). Tools wie Watchtower sind bequem, rollen aber auch
+  ungeprüfte Stände aus – bewusst abwägen.
 - **Rate-Limiting ist aktiv**: Login 10 Versuche/15 Min pro IP+Nutzername, global
   300 Requests/10 s pro IP. Bei vielen Nutzern hinter einem Proxy `TRUST_PROXY=1`
   nicht vergessen, sonst zählt der Proxy als eine einzige IP.
-- **Base-Image aktuell halten**: gelegentlich `docker pull node:22-alpine` +
-  Rebuild, oder Watchtower o. ä. verwenden (bewusst abwägen – automatische Updates
-  sind bequem, können aber auch ungeprüfte Versionen ausrollen).
+- **Base-Image aktuell halten**: bei Variante B gelegentlich `docker pull node:22-alpine`
+  + Rebuild; bei Variante A genügt das regelmäßige `docker compose pull` – unsere
+  Images werden bei jedem Release neu gebaut.
 
 ---
 
@@ -286,20 +374,21 @@ pollen (liefert `200 {"ok":true}`, ohne Session).
 | Problem | Ursache/Lösung |
 |---|---|
 | Container startet, aber `unhealthy` | `docker logs` prüfen; meist falsches `DIST_DIR` oder Port-Konflikt |
-| Login funktioniert nicht / Cookie weg | Hinter Proxy ohne TLS: `COOKIE_SECURE=true` erzwingt Secure **nicht setzen ohne HTTPS**; mit TLS + `TRUST_PROXY=1` sollte es automatisch funktionieren |
+| Login funktioniert nicht / Cookie weg | Hinter Proxy ohne TLS: `COOKIE_SECURE=true` **nicht ohne HTTPS setzen**; mit TLS + `TRUST_PROXY=1` funktioniert es automatisch |
 | Rate-Limit greift sofort für alle | `TRUST_PROXY=1` fehlt → alle Requests kommen über die Proxy-IP rein |
 | „Permission denied“ beim Bind-Mount | `chown -R 1000:1000 ./data` (Container-UID) |
 | Nutzer-CLI hängt bei Passwort-Abfrage | `docker exec` ohne `-it` → interaktive Abfrage geht nicht; stattdessen `JP_PASSWORD=...` nutzen |
-| Healthcheck schlägt nach Node-Start fehl | `start_period` erhöhen; `/healthz` manuell curlen |
-| Passwort weg/vergessen | `docker compose exec -e JP_PASSWORD_OLD=<neu> ...` – nein: altes Passwort ist Pflicht. Notfall: `data/users.json` umbenennen (`mv … users.json.bak`) → Nutzer neu anlegen; Fahrten liegen getrennt in `rides/`. |
+| Healthcheck schlägt nach Start fehl | `start_period` erhöhen; `/healthz` manuell curlen |
+| `docker pull` wird mit „denied“ beantwortet | Paket-Sichtbarkeit prüfen (Abschnitt 5e) oder `docker login ghcr.io` |
+| Passwort vergessen | Notfall: im Volume `data/users.json` umbenennen (`data/users.json.bak`), Nutzer neu anlegen; Fahrten liegen getrennt in `rides/`. Alternativ Admin setzt per `npm run user -- passwd <name>` (benötigt altes Passwort – sonst Notfallweg). |
 
 ---
 
 ## Kurz-Checkliste für den Livegang
 
-1. `docker compose up -d --build` → `healthy`
+1. Variante A oder B gestartet → `healthy`
 2. Nutzer angelegt (Abschnitt 2)
 3. DNS + Reverse-Proxy mit TLS (Abschnitt 4) → `https://fahrten.example.com`
 4. `TRUST_PROXY=1` gesetzt, App neu gestartet
 5. Login getestet, Einstellungen → Kontakt-Info gesetzt
-6. `data`-Backup eingerichtet (Abschnitt 7)
+6. Image auf eine feste Version gepinnt (Abschnitt 5) + Backup eingerichtet (Abschnitt 7)
