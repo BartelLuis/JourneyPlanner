@@ -15,7 +15,8 @@ Nutzer** und gehärteten HTTP-Defaults – bereit für den Betrieb im Internet (
 
 - **Login & Nutzerverwaltung** (scrypt-Passwort-Hashes, HttpOnly-Session-Cookies, Rate-Limiting, CLI für Users)
 - **Bahnhofssuche** – Norddeutschland aus mitgeliefertem Katalog (1.250+ Stationen), ganz Deutschland live
-- **Abfahrts-/Ankunftstafeln** mit Echtzeit-Verspätungen, Gleisen, Ausfällen (Auto-Refresh)
+- **Abfahrts-/Ankunftstafeln** mit Echtzeit-Verspätungen, Gleisen und Ausfällen – inkl.
+  Zeitsprung („Tafel ab …") und Blättern in frühere/spätere Fahrten
 - **Zuglauf-Ansicht** – Einstieg/Ausstieg wählen und **Fahrt merken** (Distanz, Verspätung, Notiz)
 - **Reiseplaner** (A nach B) – jede Verbindung direkt trackbar
 - **Live-Karte** (Leaflet): fahrende Züge im Ausschnitt, interpolierte Positionen, Farbcodes

@@ -44,9 +44,14 @@ export default function StationView({
   const [state, setState] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const [cursor, setCursor] = useState<string | null>(null)
+  const [cursorNext, setCursorNext] = useState<string | null>(null)
+  const [cursorPrev, setCursorPrev] = useState<string | null>(null)
   const [auto, setAuto] = useState(true)
+  /** ISO-Zeitpunkt, ab dem die Tafel startet (null = jetzt / live) */
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const [anchorInput, setAnchorInput] = useState('')
 
   const resolvedRef = useRef<string>(stopId)
   const resolvedTriedRef = useRef(false)
@@ -55,9 +60,14 @@ export default function StationView({
   const numLon = lon !== undefined ? Number(lon) : undefined
 
   const load = useCallback(
-    async (pageCursor?: string) => {
+    async (opts?: { cursor?: string; dir?: 'append' | 'prepend' }) => {
+      const pageCursor = opts?.cursor
+      const pageDir = opts?.dir ?? 'append'
       setLoading(pageCursor ? false : true)
-      setLoadingMore(Boolean(pageCursor))
+      if (pageCursor) {
+        if (pageDir === 'prepend') setLoadingOlder(true)
+        else setLoadingMore(true)
+      }
       setError(null)
       try {
         const fetchOnce = async (): Promise<ReturnType<typeof stoptimes>> =>
@@ -66,6 +76,7 @@ export default function StationView({
             arriveBy: direction === 'arr',
             mode: allModes ? 'TRANSIT' : 'RAIL',
             n: 25,
+            time: pageCursor ? undefined : (anchor ?? undefined),
             pageCursor,
           })
         let resp
@@ -99,18 +110,19 @@ export default function StationView({
           .filter((r): r is Row => r !== null)
         setRows((old) => {
           if (!pageCursor) return fresh
-          const merged = [...old, ...fresh]
+          const merged = pageDir === 'prepend' ? [...fresh, ...old] : [...old, ...fresh]
           const seen = new Set<string>()
           return merged.filter((r) => {
             const key = r.tripId + r.when
             if (seen.has(key)) return false
             seen.add(key)
             return true
-          })
+          }).sort((a, b) => a.when.localeCompare(b.when))
         })
-        setCursor(resp.nextPageCursor ?? null)
         if (!pageCursor) {
-          setPlaceName(resp.place.name ?? placeName)
+          setCursorNext(resp.nextPageCursor ?? null)
+          setCursorPrev(resp.previousPageCursor ?? null)
+          setPlaceName((p) => resp.place.name ?? p)
           const plat = resp.place
           if (plat.lat !== undefined && plat.lon !== undefined) {
             setState(stateOf(plat.lat, plat.lon))
@@ -125,26 +137,33 @@ export default function StationView({
               })
             }
           }
+        } else if (pageDir === 'append') {
+          setCursorNext(resp.nextPageCursor ?? null)
+        } else {
+          setCursorPrev(resp.previousPageCursor ?? null)
         }
       } catch (e) {
         setError(e)
       } finally {
         setLoading(false)
         setLoadingMore(false)
+        setLoadingOlder(false)
       }
     },
-    [direction, allModes, name, numLat, numLon, placeName],
+    [direction, allModes, anchor, name, numLat, numLon],
   )
 
   useEffect(() => {
     void load()
   }, [load])
 
+  // Live-Aktualisierung nur im „Jetzt"-Modus: bei gesetztem Zeitanker wird
+  // die Tafel nicht mehr von allein umgebaut.
   useEffect(() => {
-    if (!auto) return
+    if (!auto || anchor !== null) return
     const t = setInterval(() => void load(), 45000)
     return () => clearInterval(t)
-  }, [auto, load])
+  }, [auto, anchor, load])
 
   const groups: { day: string; rows: Row[] }[] = []
   for (const row of rows) {
@@ -210,11 +229,73 @@ export default function StationView({
         </div>
       </div>
 
+      {anchor !== null && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-2 text-xs text-amber-200">
+          <span className="font-semibold">Zeitfilter aktiv:</span>
+          <span className="num">{new Date(anchor).toLocaleString('de-DE')}</span>
+          <span className="text-amber-200/70">– Live-Aktualisierung pausiert.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setAnchor(null)
+              setAnchorInput('')
+            }}
+            className="ml-auto rounded-lg border border-amber-300/40 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-300/10"
+          >
+            Zurück zu jetzt
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-edge bg-panel px-4 py-2.5">
+        <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-mist" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-mist">Tafel ab</span>
+        <input
+          type="datetime-local"
+          value={anchorInput}
+          onChange={(e) => setAnchorInput(e.target.value)}
+          aria-label="Tafel ab Zeitpunkt (auch Vergangenheit)"
+          className="num rounded-xl border border-edge bg-night px-3 py-1.5 text-sm text-white outline-none focus:border-brand/60"
+        />
+        <button
+          type="button"
+          disabled={!anchorInput}
+          onClick={() => setAnchor(new Date(anchorInput).toISOString())}
+          className="rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-40"
+        >
+          Anzeigen
+        </button>
+        <button
+          type="button"
+          disabled={!anchorInput && anchor === null}
+          onClick={() => {
+            setAnchorInput('')
+            setAnchor(null)
+          }}
+          className="rounded-xl border border-edge px-3 py-1.5 text-xs font-semibold text-mist hover:text-white disabled:opacity-40"
+        >
+          Jetzt
+        </button>
+      </div>
+
       {error !== null && !loading && <ErrorBox error={error} retry={() => void load()} />}
       {loading && <Spinner label="Lade Fahrplan …" />}
 
       {!loading && error === null && (
         <div className="overflow-hidden rounded-2xl border border-edge bg-panel">
+          {cursorPrev && (
+            <button
+              type="button"
+              disabled={loadingOlder}
+              onClick={() => void load({ cursor: cursorPrev, dir: 'prepend' })}
+              className="w-full px-4 py-3 text-sm font-semibold text-mist transition hover:bg-panel2 hover:text-white"
+            >
+              {loadingOlder ? 'Lade …' : '↑ Frühere Fahrten laden'}
+            </button>
+          )}
           {groups.length === 0 && (
             <p className="px-4 py-10 text-center text-sm text-mist">
               Keine Fahrten gefunden – evtl. ist hier gerade Betriebspause.
@@ -277,11 +358,11 @@ export default function StationView({
               })}
             </div>
           ))}
-          {cursor && (
+          {cursorNext && (
             <button
               type="button"
               disabled={loadingMore}
-              onClick={() => void load(cursor)}
+              onClick={() => void load({ cursor: cursorNext, dir: 'append' })}
               className="w-full px-4 py-3 text-sm font-semibold text-mist transition hover:bg-panel2 hover:text-white"
             >
               {loadingMore ? 'Lade …' : 'Spätere Fahrten laden'}
