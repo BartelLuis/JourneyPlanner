@@ -176,12 +176,12 @@ services:
     # ... Rest identisch
 ```
 
-Architekturen: `linux/amd64` und `linux/arm64`.
+Architekturen: `linux/amd64` und `linux/arm64` – anonym pullbar verifiziert.
 
-> **Einmalig nach dem ersten CI-Build:** GitHub Container Registry paketiert Images
-> standardmäßig als *privat*, obwohl dieses Repository öffentlich ist. Für anonymes
-> `docker pull` unter *Settings → Packages → journeyplanner → Package settings →
-> Change visibility → Public* umstellen (oder `docker login ghcr.io` verwenden).
+> **Sollte `docker pull` je mit „denied" abgelehnt werden:** Packages erben bei
+> öffentlichen Repositories die Sichtbarkeit; andernfalls unter
+> *Packages → journeyplanner → Package settings → Change visibility → Public*
+> umstellen (oder `docker login ghcr.io` verwenden).
 
 ---
 
