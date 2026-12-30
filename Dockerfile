@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # ---------- Build-Stage: Frontend & Tests bauen ----------
-FROM node:22-alpine AS build
+# --platform=$BUILDPLATFORM: Build läuft IMMER nativ auf dem Builder
+# (GitHub-Runner = amd64). Der Build erzeugt plattformunabhängige Assets
+# (JS/HTML/CSS) – dadurch kein QEMU für tsc/vite nötig;
+# Multi-Arch-Builds bleiben schnell (sonst 30+ min Emulation).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -15,7 +19,8 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 
-# tzdata für stabile Zeitzone in Logs (App nutzt Europe/Berlin)
+# tzdata für stabile Zeitzone im Container-Log (kein ICU-Einfluss: die App
+# formatiert Zeiten selbst via Intl mit Europe/Berlin)
 RUN apk add --no-cache tzdata
 
 LABEL org.opencontainers.image.title="JourneyPlanner" \
@@ -29,13 +34,15 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     TZ=Europe/Berlin
 
-# Nur das Nötigste: gebautes Bundle, Server, Nutzer-CLI, Manifest
-COPY --from=build /app/dist ./dist
-COPY --from=build /app/server ./server
-COPY --from=build /app/scripts/user.mjs ./scripts/user.mjs
-COPY package.json package-lock.json ./
+# Nur das Nötigste: gebautes Bundle, Server, Nutzer-CLI, Manifest.
+# --chown ersetzt ein teures „chown -R" per RUN (spart Emulation bei arm64).
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/server ./server
+COPY --from=build --chown=node:node /app/scripts/user.mjs ./scripts/user.mjs
+COPY --chown=node:node package.json package-lock.json ./
 
-RUN mkdir -p /data && chown -R node:node /data /app
+# Datenverzeichnis mit Schreibrechten für den Non-Root-Nutzer
+RUN mkdir -p /data && chown -R node:node /data
 
 # Kein Root im Container
 USER node
